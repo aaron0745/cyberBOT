@@ -46,7 +46,6 @@ app.get('/stats', async (req, res) => {
             status: 'ok',
             uptime: Math.floor(process.uptime()),
             deployedCommit: process.env.RENDER_GIT_COMMIT || 'unknown',
-            botActive: process.env.BOT_ACTIVE !== 'false',
             discord: {
                 ready: clientRef?.isReady?.() || false,
                 status: wsStates[clientRef?.ws?.status] || clientRef?.ws?.status,

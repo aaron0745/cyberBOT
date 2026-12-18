@@ -90,12 +90,6 @@ client.on('shardDisconnect', (event, id) => {
 
 keepAlive(client);
 
-// ---------------------------------------------------------------------------
-// Multi-region switching: only the service with BOT_ACTIVE != 'false' logs in.
-// Set BOT_ACTIVE=false on standby services so two copies never run at once.
-// ---------------------------------------------------------------------------
-const BOT_ACTIVE = process.env.BOT_ACTIVE !== 'false';
-
 // Gateway watchdog: if Discord stays disconnected for 10 minutes, exit so
 // Render restarts the service (the uncaughtException handler above would
 // otherwise keep a half-dead process alive forever).
@@ -113,24 +107,20 @@ function startGatewayWatchdog() {
     }, 30 * 1000).unref();
 }
 
-if (!BOT_ACTIVE) {
-    console.log('💤 Standby instance (BOT_ACTIVE=false): not connecting to Discord or MongoDB.');
-} else {
-    // Connect to MongoDB before logging in
-    connectDB()
-        .then(async () => {
-            await startMonitor({ client, addLog }); // memory/CPU/lifecycle logging to MongoDB
-            const rawToken = process.env.DISCORD_TOKEN;
-            const token = rawToken ? rawToken.trim() : null;
-            addLog('STARTUP_LOGIN_CALL', `Attempting login with token length: ${token ? token.length : 0}`);
-            console.log('🔄 Connecting to Discord Gateway...');
-            startGatewayWatchdog();
-            await client.login(token);
-            addLog('STARTUP_LOGIN_SUCCESS', `Logged in as ${client.user?.tag}`);
-        })
-        .catch((err) => {
-            console.error('❌ Fatal Startup Error:', err);
-            addLog('FATAL_STARTUP', err?.stack || err?.message || err);
-            process.exit(1);
-        });
-}
+// Connect to MongoDB before logging in
+connectDB()
+    .then(async () => {
+        await startMonitor({ client, addLog }); // memory/CPU/lifecycle logging to MongoDB
+        const rawToken = process.env.DISCORD_TOKEN;
+        const token = rawToken ? rawToken.trim() : null;
+        addLog('STARTUP_LOGIN_CALL', `Attempting login with token length: ${token ? token.length : 0}`);
+        console.log('🔄 Connecting to Discord Gateway...');
+        startGatewayWatchdog();
+        await client.login(token);
+        addLog('STARTUP_LOGIN_SUCCESS', `Logged in as ${client.user?.tag}`);
+    })
+    .catch((err) => {
+        console.error('❌ Fatal Startup Error:', err);
+        addLog('FATAL_STARTUP', err?.stack || err?.message || err);
+        process.exit(1);
+    });

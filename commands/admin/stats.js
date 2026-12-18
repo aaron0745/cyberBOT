@@ -85,7 +85,7 @@ module.exports = {
                 lifecycleLines.push(`Last Freeze Gap: ~\`${lastGap.gapMin}m\` (<t:${Math.floor(new Date(lastGap.t).getTime() / 1000)}:R>)`);
             }
             lifecycleLines.push(
-                `RENDER_URL: ${process.env.RENDER_URL ? '✅' : '❌'} • STATS_KEY: ${process.env.STATS_KEY ? '✅' : '❌'} • BOT_ACTIVE: ${process.env.BOT_ACTIVE !== 'false' ? '✅' : '❌'}`
+                `RENDER_URL: ${process.env.RENDER_URL ? '✅' : '❌'} • STATS_KEY: ${process.env.STATS_KEY ? '✅' : '❌'}`
             );
 
             const embed = new EmbedBuilder()

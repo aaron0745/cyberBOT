@@ -346,11 +346,41 @@ async function updateChallengePost(client, challenge_id) {
     } catch(e) { console.error("updateChallengePost error:", e); }
 }
 
+/**
+ * Sends an embed to the configured #admin-logs channel if the client is ready.
+ */
+async function sendAdminLogEmbed(client, { title, description, fields = [], color = 0xFFA500, footer = null }) {
+    try {
+        if (!client?.isReady?.()) return false;
+        const adminLogConf = await Models.Config.findOne({ key: 'channel_admin_logs' });
+        if (!adminLogConf || !adminLogConf.value) return false;
+
+        const adminChannel = client.channels.cache.get(adminLogConf.value)
+            || await client.channels.fetch(adminLogConf.value).catch(() => null);
+        if (!adminChannel) return false;
+
+        const embed = new EmbedBuilder()
+            .setTitle(title)
+            .setColor(color)
+            .setTimestamp();
+        if (description) embed.setDescription(description);
+        if (fields && fields.length > 0) embed.addFields(fields);
+        if (footer) embed.setFooter({ text: footer });
+
+        await adminChannel.send({ embeds: [embed] });
+        return true;
+    } catch (e) {
+        console.error('sendAdminLogEmbed error:', e.message);
+        return false;
+    }
+}
+
 module.exports = {
     updateLeaderboard,
     updateChallengePost,
     generateLeaderboardEmbed,
     getLeaderboardButtons,
     getRegion,
-    formatUptime
+    formatUptime,
+    sendAdminLogEmbed
 };

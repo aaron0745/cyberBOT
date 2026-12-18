@@ -1,6 +1,7 @@
 const { Events, ActivityType, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { Models } = require('../database/mongoose');
-const { getRegion } = require('../utils');
+const { getRegion, formatUptime } = require('../utils');
+const { getPreviousRunInfo } = require('../monitor');
 
 module.exports = {
     name: Events.ClientReady,
@@ -42,19 +43,55 @@ module.exports = {
                         : '`Unknown`';
                     const region = await getRegion();
 
+                    const prevInfo = getPreviousRunInfo();
+                    const startupFields = [
+                        { name: '📦 Deployed Commit', value: commitDisplay, inline: true },
+                        { name: '🌿 Branch', value: `\`${branch || 'main'}\``, inline: true },
+                        { name: '🌍 Region', value: `\`${region}\``, inline: true },
+                        { name: '⏱️ Boot Time', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true }
+                    ];
+                    if (prevInfo?.diagnosis) {
+                        startupFields.push({
+                            name: '🕵️ Previous Run',
+                            value: `\`${prevInfo.prevEnd}\` (${prevInfo.event}, gap ~${prevInfo.gapMin ?? '?'}m)\n*${prevInfo.diagnosis.possibility}*`,
+                            inline: false
+                        });
+                    }
+
                     const startupEmbed = new EmbedBuilder()
                         .setTitle('🟢 CyberBOT System Online')
                         .setColor(0x00FF78)
-                        .addFields(
-                            { name: '📦 Deployed Commit', value: commitDisplay, inline: true },
-                            { name: '🌿 Branch', value: `\`${branch || 'main'}\``, inline: true },
-                            { name: '🌍 Region', value: `\`${region}\``, inline: true },
-                            { name: '⏱️ Boot Time', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true }
-                        )
+                        .addFields(startupFields)
                         .setFooter({ text: 'Render Deployment Monitor' })
                         .setTimestamp();
 
                     await adminChannel.send({ embeds: [startupEmbed] });
+
+                    if (prevInfo?.diagnosis && (prevInfo.diagnosis.severity === 'danger' || prevInfo.diagnosis.severity === 'warn')) {
+                        const statsParts = [
+                            `Event: \`${prevInfo.event}\``,
+                            prevInfo.uptimeS != null ? `Uptime: \`${formatUptime(prevInfo.uptimeS)}\`` : null,
+                            prevInfo.rssMB != null ? `RSS: \`${prevInfo.rssMB} MB\`` : null,
+                            prevInfo.containerMemMB != null ? `Container: \`${prevInfo.containerMemMB}${prevInfo.containerLimitMB ? `/${prevInfo.containerLimitMB}` : ''} MB\`` : null,
+                            prevInfo.loopLagMaxMs != null ? `Loop Lag Max: \`${prevInfo.loopLagMaxMs}ms\`` : null,
+                            prevInfo.discord ? `Discord: \`${prevInfo.discord}\`` : null
+                        ].filter(Boolean);
+
+                        const crashEmbed = new EmbedBuilder()
+                            .setTitle('⚠️ Previous Session Crash / Outage Diagnostic')
+                            .setColor(prevInfo.diagnosis.severity === 'danger' ? 0xFF3333 : 0xFFA500)
+                            .addFields(
+                                { name: '🌍 Region', value: `\`${region}\``, inline: true },
+                                { name: '⏱️ Downtime', value: `~\`${prevInfo.gapMin ?? '?'} min\``, inline: true },
+                                { name: '⚠️ Possibility', value: prevInfo.diagnosis.possibility, inline: false },
+                                { name: '📊 Last Recorded Snapshot', value: statsParts.join(' • ') || 'N/A', inline: false },
+                                { name: '🛠️ Steps to Consider', value: prevInfo.diagnosis.steps, inline: false }
+                            )
+                            .setFooter({ text: 'CyberBOT Crash & Outage Monitor' })
+                            .setTimestamp();
+
+                        await adminChannel.send({ embeds: [crashEmbed] });
+                    }
                 }
             }
         } catch (err) {
