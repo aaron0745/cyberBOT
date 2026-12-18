@@ -1,5 +1,90 @@
+const https = require('https');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { Models } = require('./database/mongoose');
+
+let cachedRegion = null;
+
+/**
+ * Resolves the hosting region from explicit env vars, Render service metadata,
+ * or Cloudflare edge trace (cached once per process lifetime).
+ */
+async function getRegion() {
+    if (cachedRegion) return cachedRegion;
+
+    const explicit = (process.env.BOT_REGION || process.env.RENDER_REGION || '').trim();
+    if (explicit) {
+        cachedRegion = explicit;
+        return cachedRegion;
+    }
+
+    const hint = `${process.env.RENDER_SERVICE_NAME || ''} ${process.env.RENDER_EXTERNAL_URL || ''} ${process.env.RENDER_URL || ''}`.toLowerCase();
+    const knownRegions = [
+        ['frankfurt', 'Frankfurt (EU)'],
+        ['virginia', 'Virginia (US East)'],
+        ['oregon', 'Oregon (US West)'],
+        ['ohio', 'Ohio (US East)'],
+        ['singapore', 'Singapore (AP)'],
+    ];
+    for (const [needle, label] of knownRegions) {
+        if (hint.includes(needle)) {
+            cachedRegion = label;
+            return cachedRegion;
+        }
+    }
+
+    const isRender = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_SERVICE_NAME);
+
+    try {
+        const trace = await new Promise((resolve) => {
+            const req = https.get('https://cloudflare.com/cdn-cgi/trace', (res) => {
+                let data = '';
+                res.on('data', (c) => { data += c; });
+                res.on('end', () => resolve(res.statusCode === 200 ? data : ''));
+            });
+            req.on('error', () => resolve(''));
+            req.setTimeout(1500, () => { req.destroy(); resolve(''); });
+        });
+        const colo = trace.match(/^colo=(.+)$/m)?.[1]?.trim();
+        const loc = trace.match(/^loc=(.+)$/m)?.[1]?.trim();
+        if (colo || loc) {
+            if (!isRender) {
+                cachedRegion = `Local (${[colo, loc].filter(Boolean).join(', ')})`;
+                return cachedRegion;
+            }
+            const coloMap = {
+                FRA: 'Frankfurt (FRA)',
+                IAD: 'Virginia (IAD)',
+                PDX: 'Oregon (PDX)',
+                SEA: 'Oregon/Seattle (SEA)',
+                CMH: 'Ohio (CMH)',
+                SIN: 'Singapore (SIN)',
+            };
+            const baseLabel = (colo && coloMap[colo]) || colo || 'Cloud';
+            cachedRegion = loc && !baseLabel.includes(loc) ? `${baseLabel} [${loc}]` : baseLabel;
+            return cachedRegion;
+        }
+    } catch (_) {}
+
+    cachedRegion = isRender ? (process.env.RENDER_SERVICE_NAME || 'Render (Unknown)') : 'Local / Unknown';
+    return cachedRegion;
+}
+
+/**
+ * Formats seconds into a human-readable duration like "2h 14m 5s".
+ */
+function formatUptime(seconds) {
+    const s = Math.max(0, Math.floor(Number(seconds) || 0));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    const parts = [];
+    if (d) parts.push(`${d}d`);
+    if (h) parts.push(`${h}h`);
+    if (m) parts.push(`${m}m`);
+    parts.push(`${rem}s`);
+    return parts.join(' ');
+}
 
 function generateLeaderboardEmbed(allScores, page) {
     const itemsPerPage = 10;
@@ -265,5 +350,7 @@ module.exports = {
     updateLeaderboard,
     updateChallengePost,
     generateLeaderboardEmbed,
-    getLeaderboardButtons
+    getLeaderboardButtons,
+    getRegion,
+    formatUptime
 };

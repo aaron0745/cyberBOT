@@ -1,5 +1,6 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { Models } = require('../../database/mongoose');
+const { getRegion } = require('../../utils');
 const https = require('https');
 const { execSync } = require('child_process');
 
@@ -79,13 +80,18 @@ async function logToAdminChannel(interaction, title, description, fields = [], c
         if (adminLogConfig && adminLogConfig.value) {
             const logChannel = await interaction.client.channels.fetch(adminLogConfig.value).catch(() => null);
             if (logChannel) {
+                const region = await getRegion();
+                const allFields = Array.isArray(fields) ? [...fields] : [];
+                if (!allFields.some(f => f.name && f.name.includes('Region'))) {
+                    allFields.push({ name: '🌍 Region', value: `\`${region}\``, inline: true });
+                }
                 const logEmbed = new EmbedBuilder()
                     .setTitle(title)
                     .setDescription(description)
                     .setColor(color)
                     .setTimestamp();
-                if (fields && fields.length > 0) {
-                    logEmbed.addFields(fields);
+                if (allFields.length > 0) {
+                    logEmbed.addFields(allFields);
                 }
                 await logChannel.send({ embeds: [logEmbed] });
             }

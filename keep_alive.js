@@ -1,6 +1,7 @@
 const express = require('express');
 const https = require('https');
 const mongoose = require('mongoose');
+const { getStats, getHistory } = require('./monitor');
 const app = express();
 
 let clientRef = null;
@@ -15,92 +16,54 @@ function addLog(type, msg) {
     if (recentLogs.length > 25) recentLogs.pop();
 }
 
+// Public and minimal on purpose: this is what the external pingers hit.
+// It exposes no IDs, tokens or logs.
 app.get('/health', (req, res) => {
-    const wsStates = ['READY', 'CONNECTING', 'RECONNECTING', 'IDLE', 'NEARLY', 'DISCONNECTED', 'WAITING_FOR_GUILDS', 'IDENTIFYING', 'RESUMING'];
-    const mongoStates = ['DISCONNECTED', 'CONNECTED', 'CONNECTING', 'DISCONNECTING'];
-
     res.json({
         status: 'ok',
         uptime: Math.floor(process.uptime()),
-        deployedCommit: process.env.RENDER_GIT_COMMIT || 'unknown',
-        discord: {
-            ready: clientRef?.isReady?.() || false,
-            status: wsStates[clientRef?.ws?.status] || clientRef?.ws?.status,
-            ping: clientRef?.ws?.ping ?? -1,
-            user: clientRef?.user?.tag || null,
-            guildCount: clientRef?.guilds?.cache?.size || 0,
-            commandsCount: clientRef?.commands?.size || 0
-        },
-        mongodb: {
-            readyState: mongoStates[mongoose.connection.readyState] || mongoose.connection.readyState
-        },
-        recentLogs
+        discordReady: clientRef?.isReady?.() || false
     });
 });
 
-app.get('/debug-auth', (req, res) => {
-    const rawToken = process.env.DISCORD_TOKEN;
-    const token = rawToken ? rawToken.trim() : null;
-    const tokenLength = token ? token.length : 0;
-    const tokenPrefix = token ? token.substring(0, 10) + '...' : null;
+// Private diagnostics. Disabled (404) unless STATS_KEY is set in the environment.
+//   /stats?key=YOURKEY               current state + last 30 minutes in memory
+//   /stats?key=YOURKEY&history=200   plus the last 200 records saved in MongoDB
+app.get('/stats', async (req, res) => {
+    const key = process.env.STATS_KEY;
+    if (!key || req.query.key !== key) return res.status(404).send('Bot is running!');
 
-    const testDiscordAPI = (path, authHeader) => {
-        return new Promise((resolve) => {
-            const options = {
-                hostname: 'discord.com',
-                path: `/api/v10${path}`,
-                method: 'GET',
-                headers: {
-                    'User-Agent': 'DiscordBot (https://github.com/aaron0745/cyberBOT, 1.0.0)'
-                }
-            };
-            if (authHeader) options.headers['Authorization'] = authHeader;
+    const wsStates = ['READY', 'CONNECTING', 'RECONNECTING', 'IDLE', 'NEARLY', 'DISCONNECTED', 'WAITING_FOR_GUILDS', 'IDENTIFYING', 'RESUMING'];
+    const mongoStates = ['DISCONNECTED', 'CONNECTED', 'CONNECTING', 'DISCONNECTING'];
+    const n = Math.min(Number(req.query.history) || 0, 1000);
 
-            const r = https.request(options, (resp) => {
-                let body = '';
-                resp.on('data', chunk => body += chunk);
-                resp.on('end', () => {
-                    resolve({
-                        statusCode: resp.statusCode,
-                        headers: {
-                            'content-type': resp.headers['content-type'],
-                            'retry-after': resp.headers['retry-after'],
-                            'cf-ray': resp.headers['cf-ray']
-                        },
-                        body: body.substring(0, 500)
-                    });
-                });
-            });
-            r.on('error', (err) => resolve({ error: err.message }));
-            r.setTimeout(6000, () => {
-                r.destroy();
-                resolve({ error: 'Request timed out after 6s' });
-            });
-            r.end();
-        });
-    };
-
-    Promise.all([
-        testDiscordAPI('/gateway'),
-        token ? testDiscordAPI('/users/@me', `Bot ${token}`) : Promise.resolve({ error: 'No token' })
-    ]).then(([gatewayRes, userRes]) => {
+    try {
         res.json({
-            tokenConfigured: Boolean(token),
-            tokenLength,
-            tokenPrefix,
-            gatewayEndpoint: gatewayRes,
-            userMeEndpoint: userRes,
-            discordClient: {
+            status: 'ok',
+            uptime: Math.floor(process.uptime()),
+            deployedCommit: process.env.RENDER_GIT_COMMIT || 'unknown',
+            botActive: process.env.BOT_ACTIVE !== 'false',
+            discord: {
                 ready: clientRef?.isReady?.() || false,
-                status: clientRef?.ws?.status,
-                user: clientRef?.user?.tag || null
-            }
+                status: wsStates[clientRef?.ws?.status] || clientRef?.ws?.status,
+                ping: clientRef?.ws?.ping ?? -1,
+                user: clientRef?.user?.tag || null,
+                guildCount: clientRef?.guilds?.cache?.size || 0,
+                commandsCount: clientRef?.commands?.size || 0
+            },
+            mongodb: {
+                readyState: mongoStates[mongoose.connection.readyState] || mongoose.connection.readyState
+            },
+            ...getStats(),
+            recentLogs,
+            history: n ? await getHistory(n) : undefined
         });
-    }).catch(err => {
+    } catch (err) {
         res.status(500).json({ error: err.message });
-    });
+    }
 });
 
+// Everything else (including "/") gets the plain reply.
 app.use((req, res) => {
     res.send('Bot is running!');
 });
@@ -110,25 +73,25 @@ function keepAlive(client) {
     const port = process.env.PORT || 3000;
     app.listen(port, () => {
         console.log(`Server is ready on port ${port}. Keep-alive active.`);
-        
-        // The bot pings itself every 10 minutes (600,000 ms) with a 5-minute safety margin
+
+        // Backup self-ping every 7 minutes (survives 1 missed ping under Render's 15m idle limit).
+        // External pingers (e.g. cron-job.org) are still needed to wake a stopped container.
+        const base = (process.env.RENDER_URL || '').trim().replace(/\/+$/, '');
+        if (!base) return;
         setInterval(() => {
-            const renderUrl = process.env.RENDER_URL;
-            if (renderUrl) {
-                const req = https.get(renderUrl, (resp) => {
-                    resp.resume(); // Consume response stream to free socket memory
-                    console.log(`[Self-Ping] Woke up successfully! Status: ${resp.statusCode}`);
-                });
-                req.setTimeout(10000, () => {
-                    req.destroy();
-                    console.log('[Self-Ping]: Request timed out after 10s, connection reset.');
-                });
-                req.on("error", (err) => {
-                    console.log(`[Self-Ping Error]: ${err.message}`);
-                    addLog('SELF_PING_ERROR', err.message);
-                });
-            }
-        }, 10 * 60 * 1000);
+            const req = https.get(`${base}/health`, (resp) => {
+                resp.resume(); // consume the response to free the socket
+                console.log(`[Self-Ping] Status: ${resp.statusCode}`);
+            });
+            req.setTimeout(10000, () => {
+                req.destroy();
+                console.log('[Self-Ping]: Request timed out after 10s, connection reset.');
+            });
+            req.on('error', (err) => {
+                console.log(`[Self-Ping Error]: ${err.message}`);
+                addLog('SELF_PING_ERROR', err.message);
+            });
+        }, 7 * 60 * 1000);
     });
 }
 

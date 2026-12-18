@@ -1,5 +1,6 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
 const { Models } = require('../../database/mongoose');
+const { getRegion } = require('../../utils');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -16,9 +17,11 @@ module.exports = {
                 try {
                     const logChannel = await interaction.client.channels.fetch(adminLogConfig.value).catch(() => null);
                     if (logChannel) {
+                        const region = await getRegion();
                         const logEmbed = new EmbedBuilder()
                             .setTitle('🔄 Restart Triggered')
                             .setDescription(`Admin <@${interaction.user.id}> initiated a bot process restart via \`/restart\`.`)
+                            .addFields({ name: '🌍 Region', value: `\`${region}\``, inline: true })
                             .setColor(0xFFA500)
                             .setTimestamp();
                         await logChannel.send({ embeds: [logEmbed] });

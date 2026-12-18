@@ -1,5 +1,6 @@
 const { Events, ActivityType, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { Models } = require('../database/mongoose');
+const { getRegion } = require('../utils');
 
 module.exports = {
     name: Events.ClientReady,
@@ -39,6 +40,7 @@ module.exports = {
                     const commitDisplay = (commit && commit !== 'Unknown')
                         ? `[\`${shortCommit}\`](https://github.com/${repoSlug}/commit/${commit})`
                         : '`Unknown`';
+                    const region = await getRegion();
 
                     const startupEmbed = new EmbedBuilder()
                         .setTitle('🟢 CyberBOT System Online')
@@ -46,6 +48,7 @@ module.exports = {
                         .addFields(
                             { name: '📦 Deployed Commit', value: commitDisplay, inline: true },
                             { name: '🌿 Branch', value: `\`${branch || 'main'}\``, inline: true },
+                            { name: '🌍 Region', value: `\`${region}\``, inline: true },
                             { name: '⏱️ Boot Time', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true }
                         )
                         .setFooter({ text: 'Render Deployment Monitor' })
