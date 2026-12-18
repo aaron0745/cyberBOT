@@ -5,6 +5,7 @@ const { getStats, getHistory } = require('./monitor');
 const app = express();
 
 let clientRef = null;
+let lastHealthPing = null;
 const recentLogs = [];
 
 function addLog(type, msg) {
@@ -19,6 +20,9 @@ function addLog(type, msg) {
 // Public and minimal on purpose: this is what the external pingers hit.
 // It exposes no IDs, tokens or logs.
 app.get('/health', (req, res) => {
+    const ua = (req.get('user-agent') || 'unknown').slice(0, 120);
+    lastHealthPing = { time: new Date().toISOString(), source: ua };
+    console.log(`[Health] Ping received from "${ua}"`);
     res.json({
         status: 'ok',
         uptime: Math.floor(process.uptime()),
@@ -55,6 +59,7 @@ app.get('/stats', async (req, res) => {
                 readyState: mongoStates[mongoose.connection.readyState] || mongoose.connection.readyState
             },
             ...getStats(),
+            lastHealthPing,
             recentLogs,
             history: n ? await getHistory(n) : undefined
         });
@@ -79,7 +84,7 @@ function keepAlive(client) {
         const base = (process.env.RENDER_URL || '').trim().replace(/\/+$/, '');
         if (!base) return;
         setInterval(() => {
-            const req = https.get(`${base}/health`, (resp) => {
+            const req = https.get(`${base}/health`, { headers: { 'User-Agent': 'CyberBOT-SelfPing' } }, (resp) => {
                 resp.resume(); // consume the response to free the socket
                 console.log(`[Self-Ping] Status: ${resp.statusCode}`);
             });
